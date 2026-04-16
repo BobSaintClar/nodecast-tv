@@ -1,6 +1,6 @@
 const express = require('express');
-require('dotenv').config();
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const passport = require('passport');
 const syncService = require('./services/syncService');
 
@@ -72,7 +72,11 @@ function findFFprobe() {
 
     // Try @ffprobe-installer/ffprobe package
     try {
-        const ffprobePath = require('@ffprobe-installer/ffprobe').path;
+        let ffprobePath = require('@ffprobe-installer/ffprobe').path;
+        // In packaged Electron apps, the binary is unpacked outside the asar
+        if (ffprobePath && ffprobePath.includes('app.asar')) {
+            ffprobePath = ffprobePath.replace('app.asar', 'app.asar.unpacked');
+        }
         if (ffprobePath) {
             console.log('FFprobe binary configured at:', ffprobePath);
             return ffprobePath;
@@ -198,26 +202,55 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, async () => {
-    console.log(`NodeCast TV server running on http://localhost:${PORT}`);
+function startServer() {
+    return new Promise((resolve, reject) => {
+        const server = app.listen(PORT, async () => {
+            console.log(`NodeCast TV server running on http://localhost:${PORT}`);
 
-    // Load plugins
-    await loadPlugins().catch(err => {
-        console.error('Plugin initialization failed:', err);
+            // Load plugins
+            await loadPlugins().catch(err => {
+                console.error('Plugin initialization failed:', err);
+            });
+
+            // Trigger background sync with delay to allow server to settle
+            setTimeout(async () => {
+                await syncService.syncAll().catch(console.error);
+                // Start the server-side sync timer after initial sync
+                await syncService.startSyncTimer().catch(console.error);
+
+                // Detect hardware acceleration capabilities
+                try {
+                    const hwDetect = require('./services/hwDetect');
+                    await hwDetect.detect();
+                } catch (err) {
+                    console.warn('Hardware detection failed:', err.message);
+                }
+            }, 5000);
+
+            resolve(server);
+        });
+        server.on('error', reject);
     });
+}
 
-    // Trigger background sync with delay to allow server to settle
-    setTimeout(async () => {
-        await syncService.syncAll().catch(console.error);
-        // Start the server-side sync timer after initial sync
-        await syncService.startSyncTimer().catch(console.error);
-
-        // Detect hardware acceleration capabilities
-        try {
-            const hwDetect = require('./services/hwDetect');
-            await hwDetect.detect();
-        } catch (err) {
-            console.warn('Hardware detection failed:', err.message);
+async function stopServer(server) {
+    // Shut down plugins gracefully
+    for (const { name, plugin } of loadedPlugins) {
+        if (plugin && typeof plugin.shutdown === 'function') {
+            try {
+                await plugin.shutdown();
+                console.log(`Shutdown plugin: ${name}`);
+            } catch (err) {
+                console.error(`Error shutting down plugin ${name}:`, err);
+            }
         }
-    }, 5000);
-});
+    }
+    return new Promise((resolve) => server.close(resolve));
+}
+
+// Run directly if not imported by Electron
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = { startServer, stopServer };

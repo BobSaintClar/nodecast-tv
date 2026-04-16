@@ -23,7 +23,9 @@ const hwDetect = require('./hwDetect');
 const sessions = new Map();
 
 // Cache directory for transcoded segments
-const CACHE_DIR = path.join(process.cwd(), 'transcode-cache');
+const CACHE_DIR = process.env.NODECAST_DATA_DIR
+    ? path.join(process.env.NODECAST_DATA_DIR, 'transcode-cache')
+    : path.join(__dirname, '..', '..', 'transcode-cache');
 
 // Session settings
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes idle timeout

@@ -7,7 +7,9 @@ const fs = require('fs');
 const path = require('path');
 
 // Cache directory
-const cacheDir = path.join(__dirname, '..', '..', 'data', 'cache');
+const cacheDir = process.env.NODECAST_DATA_DIR
+    ? path.join(process.env.NODECAST_DATA_DIR, 'data', 'cache')
+    : path.join(__dirname, '..', '..', 'data', 'cache');
 
 // Ensure cache directories exist
 function ensureCacheDir(type, sourceId) {
